@@ -1,0 +1,31 @@
+Incident Triage Report — relief-gpu | Jun 19 02:31 UTC
+
+1. Root Cause (one sentence)
+The ollama model server exhausted all available system RAM by loading a 16 GB FP16 DeepSeek-7B model with an oversized KV cache (context=32768, batch=4) on a host with insufficient physical memory, triggering the kernel OOM-killer twice and causing a crash loop.
+
+2. Affected Subsystem
+Memory — specifically a memory sizing/capacity failure.
+
+3. Single Most Important Log Line
+Quoted exactly as it appears in sample-dmesg.log / sample-incident.log:
+Out of memory: Killed process 8423 (ollama) total-vm:18402112kB, anon-rss:15994208kB, file-rss:0kB, shmem-rss:0kB, UID:1000 oom_score_adj:0
+
+4. Reasoning — Evidence Only
+The evidence converges on a single memory exhaustion event from three independent sources:
+* sample-incident.log: At 02:31:09, the kernel OOM-killer fires against PID 8423 (ollama). Systemd confirms the process was killed via signal 9 (status=9/KILL) at 02:31:12. A restart was attempted, and PID 8590 — a fresh ollama instance that reloaded the same model — was OOM-killed again at 02:31:31. This is a crash loop, not a one-off event.
+* sample-dmesg.log: The kernel memory snapshot at the moment of the kill shows Node 0 Normal: free:41208kB min:45056kB — free memory (?40 MB) had dropped below the kernel's minimum watermark (?44 MB), forcing emergency reclaim. The task table confirms PID 8423 held anon-rss:3998552 pages (?15.6 GB resident). The box had effectively no RAM left.
+* sample-ps.txt: PID 8423 shows %MEM: 79.4 and RSS: 15994208 KB (~15.2 GB), pinning the CPU at 98.7%. This accounts for essentially all addressable memory, leaving nothing for the OS or other services.
+* sample-incident.log (model load): The server logged WARN KV cache pre-allocated for context=32768, batch=4 immediately on startup. A 7B FP16 model (~14–16 GB) plus a large pre-allocated KV cache on a memory-constrained host is the direct cause of exhaustion.
+
+5. Recommended Fix
+Root-cause fix (not a patch): Switch to a quantized model variant (e.g., deepseek-7b:Q4_K_M, ~4–5 GB) and reduce the KV cache context window to a value the host can sustain (e.g., context=4096). This addresses the actual sizing mismatch.
+Additionally, add a MemoryMax= cap to the model-server.service unit so that if memory pressure recurs, the service fails predictably rather than destabilizing the whole host.
+Simply restarting the service — as systemd did — is a symptom patch only; it caused a second OOM kill within 19 seconds (PID 8590 at 02:31:31).
+
+6. Alternative Explanation Considered and Ruled Out
+NVMe I/O timeout as the trigger. At 02:30:48, the log shows nvme0n1: I/O timeout, retrying (attempt 1/3). This could suggest a storage fault causing a cascade (e.g., stalling memory reclaim via swapping). However, this is ruled out because the very next line confirms nvme0n1: I/O retry succeeded — the timeout self-resolved 1 second later with no further storage errors. The OOM event followed 81 seconds later with no intervening storage messages, and the ps snapshot shows rsync (PID 1455) in D state but no evidence it was consuming meaningful memory (~137 MB RSS). The OOM scorecards in dmesg point exclusively to ollama's RSS. Storage was a red herring.
+
+7. Confidence Level
+97%
+Three independent evidence sources (journald, dmesg, ps) all corroborate the same event chain without contradiction. The only small uncertainty is not knowing the host's total physical RAM, but the kernel watermark data and the near-100% %MEM reading from ps make the sizing conclusion definitive.
+

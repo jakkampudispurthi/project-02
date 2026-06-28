@@ -1,0 +1,56 @@
+SIZING.txt
+Model Sizing Analysis
+The incident logs show that the ollama process was terminated by the Linux Out Of Memory (OOM) killer while running the DeepSeek-7B model in FP16 format. The sizing worksheet was used to determine whether the workload could fit into the available system memory.
+FP16 (32K Context)
+* Weights: 13.04 GiB
+* KV Cache: 3.50 GiB
+* Overhead: 2.98 GiB
+* Total Memory Required: 19.52 GiB
+Result:
+* 16 GB system: Does NOT fit
+* 24 GB system: Fits
+* 48 GB system: Fits
+* 80 GB system: Fits
+This matches the incident evidence. The kernel log reported:
+Out of memory: Killed process 8423 (ollama) ... anon-rss:15994208kB
+The anon-rss value is approximately 16 GB, showing that the process consumed nearly all available physical memory before the Linux kernel terminated it.
+
+INT8 (32K Context)
+* Weights: 6.52 GiB
+* KV Cache: 3.50 GiB
+* Overhead: 1.80 GiB
+* Total Memory Required: 11.82 GiB
+Result:
+* Fits on a 16 GB system.
+
+Q4_K_M (32K Context)
+* Weights: 3.65 GiB
+* KV Cache: 3.50 GiB
+* Overhead: 1.29 GiB
+* Total Memory Required: 8.44 GiB
+Result:
+* Fits comfortably on a 16 GB system.
+
+Q4_K_M (4K Context)
+* Weights: 3.65 GiB
+* KV Cache: 0.44 GiB
+* Overhead: 0.74 GiB
+* Total Memory Required: 4.82 GiB
+Result:
+* Easily fits on a 16 GB system.
+
+Smallest Configuration That Fits
+The smallest configuration that would safely fit on the system is:
+* DeepSeek-7B Q4_K_M
+* 4096 token context
+* Approximately 4.82 GiB total memory
+This configuration leaves significant free memory for the operating system and other services.
+
+Recommended GPU
+Based on the worksheet results, the smallest suitable GPU is:
+16 GB GPU
+A 24 GB GPU would provide additional headroom for larger context windows or future model growth, but it is not required for the Q4_K_M configuration.
+
+Conclusion
+The worksheet confirms that the incident was caused by a memory sizing problem rather than a software defect. The FP16 model with a 32K context required approximately 19.52 GiB, which exceeded the capacity of a 16 GB system. Using a quantized model and reducing the context length would prevent the OOM condition and eliminate the repeated crash loop.
+

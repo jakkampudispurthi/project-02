@@ -1,0 +1,40 @@
+# model-server.service — run a local LLM runner as a managed systemd unit.
+# Chapter 2, sec 2.5 / Rep 11.  Install as a USER unit:
+#   mkdir -p ~/.config/systemd/user
+#   cp model-server.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now model-server.service
+#   systemctl --user status model-server.service
+#
+# The MemoryMax line is the lesson: it caps THIS workload's memory so a model
+# that doesn't fit gets killed in a BOUNDED, predictable way — instead of
+# triggering the system-wide OOM killer and taking a neighbour down with it.
+
+[Unit]
+Description=Local LLM model server (Ollama)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Adjust to your runner. Examples:
+#   Ollama:     ExecStart=/usr/local/bin/ollama serve
+#   llama.cpp:  ExecStart=/usr/local/bin/llama-server -m /models/model.gguf --port 8080
+ExecStart=/usr/local/bin/ollama serve
+Environment=OLLAMA_HOST=127.0.0.1:11434
+
+# --- Resource governance: the whole point of running it as a unit ---
+# Cap memory so a too-big model fails predictably, not catastrophically.
+# Set this to the sizing you computed with vram_sizer.py (+ headroom).
+MemoryMax=8G
+# Be a polite neighbour under contention rather than a CPU hog.
+CPUWeight=50
+
+# Restart on crash, but back off so a crash LOOP is visible, not hidden.
+Restart=on-failure
+RestartSec=5
+StartLimitIntervalSec=60
+StartLimitBurst=4
+
+[Install]
+WantedBy=default.target
